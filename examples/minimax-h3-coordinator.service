@@ -1,0 +1,21 @@
+[Unit]
+Description=MiniMax H3 process-isolated coordinator
+After=network.target
+
+[Service]
+Type=simple
+User=minimax-h3
+Group=minimax-h3
+EnvironmentFile=/etc/minimax-h3-three-worker.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+ExecStart=/bin/bash -lc 'cd "$MINIMAX_H3_PROJECT_ROOT" && exec "$MINIMAX_H3_PYTHON" -m uvicorn coordinator.app:app --host 127.0.0.1 --port 9396 --timeout-keep-alive 30 --workers 1'
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=75
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

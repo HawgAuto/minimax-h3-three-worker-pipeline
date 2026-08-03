@@ -1,0 +1,23 @@
+# Merge only this model entry/group into an existing llama-swap roster.
+# Replace /opt/minimax-h3-three-worker-pipeline if the repository is elsewhere.
+healthCheckTimeout: 300
+logLevel: info
+startPort: 9396
+
+models:
+  minimax-h3-fl2va:
+    cmd: /opt/minimax-h3-three-worker-pipeline/scripts/run-coordinator.sh ${PORT}
+    proxy: http://127.0.0.1:${PORT}
+    checkEndpoint: /health
+    ttl: 900
+    aliases:
+      - minimax-h3
+      - fl2va
+
+groups:
+  h3-cuda-gpu:
+    swap: true
+    exclusive: false
+    members:
+      - minimax-h3-fl2va
+      # Add other large occupants of the same physical GPU here.

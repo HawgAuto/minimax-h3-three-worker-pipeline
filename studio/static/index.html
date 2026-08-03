@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MiniMax H3 Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080a10;
+      --panel: #11141d;
+      --panel-2: #171b27;
+      --line: #292f40;
+      --text: #f4f6fb;
+      --muted: #9aa4b7;
+      --orange: #ff6b35;
+      --orange-2: #ff9a62;
+      --cyan: #62e6ff;
+      --good: #5ee6a8;
+      --bad: #ff6b7d;
+      --shadow: 0 20px 60px rgba(0,0,0,.38);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% -10%, rgba(255,107,53,.20), transparent 35%),
+        radial-gradient(circle at 92% 10%, rgba(98,230,255,.10), transparent 30%),
+        linear-gradient(180deg, #090b12 0%, #06070b 100%);
+      font: 15px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .shell { width: min(1450px, calc(100% - 32px)); margin: 0 auto; padding: 26px 0 50px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 20px;
+      margin-bottom: 20px; padding: 18px 22px; border: 1px solid var(--line);
+      border-radius: 18px; background: rgba(17,20,29,.84); backdrop-filter: blur(16px); box-shadow: var(--shadow);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .mark {
+      width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center;
+      background: linear-gradient(135deg, var(--orange), #d93d74); box-shadow: 0 10px 30px rgba(255,107,53,.3);
+      font-weight: 900; letter-spacing: -.08em; font-size: 19px;
+    }
+    h1 { margin: 0; font-size: 21px; letter-spacing: -.02em; }
+    .subtitle { margin-top: 2px; color: var(--muted); font-size: 13px; }
+    .status-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px;
+      padding: 7px 11px; color: var(--muted); background: #0c0f16; font-size: 12px; font-weight: 700;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #687083; box-shadow: 0 0 0 4px rgba(104,112,131,.12); }
+    .dot.good { background: var(--good); box-shadow: 0 0 0 4px rgba(94,230,168,.12); }
+    .dot.busy { background: var(--orange); box-shadow: 0 0 0 4px rgba(255,107,53,.14); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 50% { opacity: .45; transform: scale(.85); } }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(420px, .97fr); gap: 20px; align-items: start; }
+    .panel { border: 1px solid var(--line); background: rgba(17,20,29,.88); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; }
+    .panel-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+    .panel-head h2 { margin: 0; font-size: 15px; letter-spacing: .02em; }
+    .panel-body { padding: 20px; }
+    label { display: block; margin-bottom: 7px; color: #cfd5e2; font-size: 12px; font-weight: 750; letter-spacing: .025em; }
+    textarea, input, select {
+      width: 100%; border: 1px solid var(--line); color: var(--text); background: #0a0d14;
+      border-radius: 11px; padding: 11px 12px; outline: none; transition: border-color .18s, box-shadow .18s;
+    }
+    textarea:focus, input:focus, select:focus { border-color: rgba(255,107,53,.78); box-shadow: 0 0 0 3px rgba(255,107,53,.10); }
+    textarea { min-height: 245px; resize: vertical; line-height: 1.55; }
+    .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 14px; }
+    .row.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .hint { margin-top: 7px; color: var(--muted); font-size: 11px; }
+    .drop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; margin-top: 15px; }
+    .drop {
+      position: relative; border: 1px dashed #384056; border-radius: 12px; min-height: 115px;
+      display: grid; place-items: center; text-align: center; color: var(--muted); background: #0b0e15; overflow: hidden;
+    }
+    .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    .drop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .58; }
+    .drop span { position: relative; z-index: 1; padding: 10px; font-size: 12px; font-weight: 700; text-shadow: 0 2px 8px #000; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    button {
+      border: 1px solid var(--line); border-radius: 11px; padding: 11px 15px; color: var(--text); background: #171b27;
+      font-weight: 800; cursor: pointer; transition: transform .15s, border-color .15s, filter .15s;
+    }
+    button:hover { transform: translateY(-1px); border-color: #4a536c; }
+    button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+    button.primary { flex: 1; min-width: 210px; color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--orange), #e54f50); }
+    button.ghost { color: var(--muted); }
+    .viewer { min-height: 430px; display: grid; place-items: center; background: #05070a; position: relative; }
+    .viewer video { width: 100%; max-height: 680px; display: block; background: #000; }
+    .empty { padding: 60px 35px; text-align: center; color: var(--muted); }
+    .empty strong { display: block; color: #d9deea; font-size: 16px; margin-bottom: 6px; }
+    .job { padding: 13px 16px; border-top: 1px solid var(--line); background: #0d1017; color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 210px; overflow: auto; }
+    .recent { margin-top: 20px; }
+    .cards { padding: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #090c12; cursor: pointer; }
+    .card video { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #000; pointer-events: none; display: block; }
+    .card-meta { padding: 9px 10px; color: var(--muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    .mini { color: var(--muted); font-size: 11px; }
+    @media (max-width: 1060px) { .grid { grid-template-columns: 1fr; } .cards { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 640px) { .shell { width: min(100% - 18px, 1450px); padding-top: 10px; } header { align-items: flex-start; flex-direction: column; } .status-wrap { justify-content: flex-start; } .row, .row.four, .drop-grid { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; } .panel-body { padding: 15px; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="mark">H3</div>
+        <div><h1>MiniMax H3 Studio</h1><div class="subtitle">FL2VA INT8 DiT + Q4_K_M encoder · native 24 fps video + 32 kHz stereo audio · isolated CUDA workers</div></div>
+      </div>
+      <div class="status-wrap">
+        <span class="pill"><span class="dot" id="dot"></span><span id="modelStatus">Checking lane…</span></span>
+        <span class="pill" id="elapsed">Idle</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="panel">
+        <div class="panel-head"><h2>Generation</h2><span class="mini">T2VA · first frame · last frame · transition</span></div>
+        <div class="panel-body">
+          <form id="form">
+            <label for="prompt">Prompt, shots, camera, dialogue, sound effects, and music</label>
+            <textarea id="prompt" name="prompt" required>Live-action cinematic wildlife documentary. A tiny red fox kit explores a moss-covered forest floor just after rain. [0s-2s] Macro tracking shot beside the fox as it steps around droplets and fern fronds. [2s-4s] The fox notices the camera, tilts its head, then bounds toward a shaft of warm sunlight. Natural forest ambience, gentle paw steps on wet leaves, distant birds, and a soft orchestral swell. No text, captions, logos, or watermark.</textarea>
+
+            <div class="row four">
+              <div><label for="size">Canvas</label><select id="size" name="size"><option value="832x480">832×480 preview</option><option value="1024x576">1024×576</option><option value="1344x768">1344×768 native</option><option value="768x768">768×768 square</option><option value="480x832">480×832 portrait</option></select></div>
+              <div><label for="duration">Duration</label><select id="duration" name="duration"><option value="4">4 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option></select></div>
+              <div><label for="steps">Steps</label><input id="steps" name="steps" type="number" min="1" max="80" value="20" /></div>
+              <div><label for="seed">Seed</label><input id="seed" name="seed" type="number" value="-1" /><div class="hint">−1 = random</div></div>
+            </div>
+
+            <div class="drop-grid">
+              <label class="drop"><img id="firstPreview" hidden /><span>Optional first frame<br><small>click or drop PNG/JPG/WebP</small></span><input id="firstFrame" name="first_frame" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+              <label class="drop"><img id="lastPreview" hidden /><span>Optional last frame<br><small>connect both for a transition</small></span><input id="lastFrame" name="last_frame" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+            </div>
+
+            <div class="row">
+              <div><label for="filename">Filename label</label><input id="filename" name="filename_prefix" value="h3_studio" maxlength="64" /></div>
+              <div><label>Quality note</label><div class="hint" style="margin-top:10px">INT8 ConvRot FL2VA DiT + Q4_K_M H3 encoder with NVMe fast-disk paging. Native canvas is 1344×768; preview is faster and is used for smoke tests.</div></div>
+            </div>
+
+            <div class="actions">
+              <button class="ghost" type="button" id="wake">Wake H3</button>
+              <button class="ghost" type="button" id="unload">Unload H3</button>
+              <button class="primary" type="submit" id="generate">Generate video + audio</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Output</h2><span class="mini" id="outputMeta">No render yet</span></div>
+        <div class="viewer" id="viewer"><div class="empty"><strong>Your MP4 will appear here</strong>The backend uses serial process isolation and can be placed behind llama-swap for on-demand GPU sharing.</div></div>
+        <div class="job" id="job">Ready.</div>
+      </section>
+    </div>
+
+    <section class="panel recent">
+      <div class="panel-head"><h2>Recent renders</h2><button class="ghost" type="button" id="refresh">Refresh</button></div>
+      <div class="cards" id="cards"><div class="mini">No renders yet.</div></div>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let busy = false;
+    let started = 0;
+    let timer = null;
+
+    function preview(input, image) {
+      input.addEventListener('change', () => {
+        if (!input.files[0]) { image.hidden = true; return; }
+        image.src = URL.createObjectURL(input.files[0]);
+        image.hidden = false;
+      });
+    }
+    preview($('firstFrame'), $('firstPreview'));
+    preview($('lastFrame'), $('lastPreview'));
+
+    function setJob(value) { $('job').textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2); }
+    function setBusy(value) {
+      busy = value;
+      $('generate').disabled = value;
+      $('wake').disabled = value;
+      $('unload').disabled = value;
+      $('dot').className = 'dot ' + (value ? 'busy' : '');
+      if (value) {
+        started = Date.now();
+        clearInterval(timer);
+        timer = setInterval(() => $('elapsed').textContent = `${Math.floor((Date.now() - started) / 1000)}s elapsed`, 1000);
+      } else {
+        clearInterval(timer);
+        $('elapsed').textContent = 'Idle';
+      }
+    }
+
+    async function status() {
+      try {
+        const data = await fetch('/health').then(r => r.json());
+        if (!busy) $('dot').className = 'dot ' + (data.running ? 'good' : '');
+        $('modelStatus').textContent = data.running ? (data.upstream?.body?.ok ? 'H3 ready on the selected CUDA GPU' : 'H3 starting') : 'H3 unloaded';
+      } catch (error) {
+        $('modelStatus').textContent = 'Status unavailable';
+      }
+    }
+
+    async function action(path, label) {
+      setJob(label);
+      const data = await fetch(path, { method: 'POST' }).then(r => r.json());
+      setJob(data);
+      await status();
+      return data;
+    }
+
+    $('wake').onclick = () => action('/start', 'Waking MiniMax H3 through the configured router…');
+    $('unload').onclick = () => action('/unload', 'Unloading MiniMax H3…');
+    $('refresh').onclick = loadRecent;
+
+    $('form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setBusy(true);
+      setJob('Submitting generation. Model loading, text encoding, denoising, and AV decode can take several minutes…');
+      const form = new FormData(event.target);
+      try {
+        const response = await fetch('/generate', { method: 'POST', body: form });
+        const data = await response.json();
+        if (!data.ok) throw new Error(JSON.stringify(data));
+        const url = data.ui_url || data.url;
+        $('viewer').innerHTML = `<video src="${url}" controls autoplay loop></video>`;
+        const probe = data.ffprobe || {};
+        const duration = probe.format?.duration ? Number(probe.format.duration).toFixed(2) : data.parameters?.actual_duration;
+        $('outputMeta').textContent = `${data.parameters.width}×${data.parameters.height} · ${duration}s · seed ${data.parameters.seed}`;
+        setJob({ id: data.id, file: data.file, elapsed_seconds: data.elapsed_seconds, parameters: data.parameters, revisions: data.revisions });
+        await loadRecent();
+      } catch (error) {
+        setJob(`Generation failed:\n${error.message}`);
+      } finally {
+        setBusy(false);
+        await status();
+      }
+    });
+
+    async function loadRecent() {
+      try {
+        const data = await fetch('/recent').then(r => r.json());
+        if (!data.outputs?.length) { $('cards').innerHTML = '<div class="mini">No renders yet.</div>'; return; }
+        $('cards').innerHTML = data.outputs.map(item => `<div class="card" data-url="${item.url}"><video src="${item.url}#t=0.1" preload="metadata" muted></video><div class="card-meta">${item.name}</div></div>`).join('');
+        document.querySelectorAll('.card').forEach(card => card.onclick = () => {
+          $('viewer').innerHTML = `<video src="${card.dataset.url}" controls autoplay loop></video>`;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      } catch (error) { $('cards').innerHTML = '<div class="mini">Could not load recent renders.</div>'; }
+    }
+
+    status();
+    loadRecent();
+    setInterval(status, 10000);
+  </script>
+</body>
+</html>

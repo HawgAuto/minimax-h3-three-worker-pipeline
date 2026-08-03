@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime/model data
+input/
+outputs/
+handoffs/
+logs/
+temp/
+state.json
+encoder-selection.json
+verification.json
+verification.failed.json
+.download-complete-*
+*.safetensors
+*.gguf
+*.mp4
+*.wav
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# Local configuration
+.env
+*.local.env

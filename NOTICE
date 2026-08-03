@@ -1,0 +1,19 @@
+# Notices and third-party components
+
+This repository contains original orchestration, handoff, API, UI, test, and integration code released under the MIT License in `LICENSE`.
+
+It interoperates with, but does not redistribute:
+
+- MiniMax H3 model weights: https://huggingface.co/MiniMaxAI/MiniMax-H3
+- Community quantized/pruned H3 assets: https://huggingface.co/Abiray/Minimax-H3-nvfp4-INT4-INT8-Convrot
+- Q4_K_M encoder and VAE assets: https://huggingface.co/Abiray/MiniMax-H3-GGUF
+- ComfyUI: https://github.com/Comfy-Org/ComfyUI
+- ComfyUI-GGUF: https://github.com/city96/ComfyUI-GGUF
+- llama-swap (optional router): https://github.com/mostlygeek/llama-swap
+- Hermes Agent (optional native video generation client): https://github.com/NousResearch/hermes-agent
+
+Model files are separately licensed. MiniMax H3 and its derivatives are governed by the MiniMax H3 Community License Agreement and any additional distributor terms. The MIT license for this repository does not grant rights to model weights.
+
+ComfyUI, ComfyUI-GGUF, llama-swap, Hermes Agent, PyTorch, FFmpeg, safetensors, and other dependencies retain their own copyrights and licenses. Consult each upstream project before redistribution.
+
+No upstream project is affiliated with or endorses this repository unless explicitly stated by that project.

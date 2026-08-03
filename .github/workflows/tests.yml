@@ -1,0 +1,47 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  controller:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pytest tests/test_workflow.py tests/test_studio.py -q
+      - run: python -m py_compile coordinator/app.py studio/app.py scripts/verify-assets.py integrations/hermes/minimax-h3-video/__init__.py
+
+  handoff-serialization:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0
+      - run: python -m pytest tests/test_staged_nodes.py -q
+
+  hermes-native-provider:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-test.txt
+      - name: Fetch the tested Hermes Agent provider API
+        run: |
+          git init /tmp/hermes-agent
+          git -C /tmp/hermes-agent remote add origin https://github.com/NousResearch/hermes-agent.git
+          git -C /tmp/hermes-agent fetch --depth 1 origin a991dfc25daf68994c21d6adcdfbafb1b3dc23cf
+          git -C /tmp/hermes-agent checkout --detach FETCH_HEAD
+      - run: PYTHONPATH=/tmp/hermes-agent python -m pytest tests/test_hermes_provider.py -q

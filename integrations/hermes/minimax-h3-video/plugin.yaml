@@ -1,0 +1,6 @@
+name: minimax-h3-video
+version: 1.0.0
+description: Backend adapter for Hermes' native video_generate tool.
+author: HawgAuto
+kind: backend
+requires_env: []
