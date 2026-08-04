@@ -47,9 +47,16 @@ def test_bootstrap_rejects_aliases_to_the_same_venv(tmp_path):
     sampler_alias.symlink_to(base_venv, target_is_directory=True)
     comfy_root = tmp_path / "ComfyUI"
     (comfy_root / ".git").mkdir(parents=True)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for command in ("ffmpeg", "nvidia-smi"):
+        executable = tools / command
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o755)
     env = os.environ.copy()
     env.update(
         {
+            "PATH": f"{tools}:{env['PATH']}",
             "MINIMAX_H3_RUNTIME_ROOT": str(tmp_path / "runtime"),
             "MINIMAX_H3_COMFY_ROOT": str(comfy_root),
             "MINIMAX_H3_PYTHON": str(base_venv / "bin/python"),
@@ -83,6 +90,10 @@ def test_bootstrap_accepts_distinct_venv_roots(tmp_path):
     fake_git = tools / "git"
     fake_git.write_text("#!/bin/sh\nexit 23\n")
     fake_git.chmod(0o755)
+    for command in ("ffmpeg", "nvidia-smi"):
+        executable = tools / command
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o755)
     env = os.environ.copy()
     env.update(
         {
