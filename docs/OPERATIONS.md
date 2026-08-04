@@ -4,10 +4,10 @@
 
 1. The coordinator starts without loading model weights.
 2. A generation request acquires the global generation lock.
-3. The encoder worker starts, writes conditioning, and exits.
+3. The encoder worker starts in the base runtime, writes conditioning, and exits.
 4. An optional keyframe worker starts and exits.
-5. The DiT worker starts, writes a joint audio/video latent, and exits.
-6. The decoder worker creates the MP4 and exits.
+5. The DiT worker starts in the dedicated cu130 runtime, writes a joint audio/video latent, and exits.
+6. The decoder worker starts in the base runtime, creates the MP4, and exits.
 7. The coordinator validates the media and returns the result.
 
 At idle, no ComfyUI stage process should exist.
@@ -20,6 +20,8 @@ curl -fsS http://127.0.0.1:9396/state | python3 -m json.tool
 ```
 
 During a generation, state includes the worker PID, stage, command, log path, and last stage metrics. A completed stage should report `worker_exited: true`.
+
+For the recommended split runtime, `worker_command[0]` must equal `MINIMAX_H3_SAMPLER_PYTHON` only during the sampler stage. Encoder, keyframe, and decoder commands must use `MINIMAX_H3_PYTHON`.
 
 ## Verify GPU containment
 
@@ -96,6 +98,7 @@ Check:
 
 ```bash
 "$MINIMAX_H3_PYTHON" -c 'import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))'
+"$MINIMAX_H3_SAMPLER_PYTHON" scripts/verify-sampler-runtime.py --expected-cuda "$EXPECTED_SAMPLER_CUDA" --verify-torch-record
 git -C "$MINIMAX_H3_COMFY_ROOT" rev-parse HEAD
 git -C "$MINIMAX_H3_COMFY_ROOT/custom_nodes/ComfyUI-GGUF" rev-parse HEAD
 ```
@@ -119,6 +122,8 @@ The second command performs a complete decode check.
 
 Three-process isolation trades startup and disk-I/O overhead for bounded residency and deterministic release. The DiT stage normally dominates wall time. Keep comparisons like-for-like across resolution, frame count, steps, scheduler, sampler, quantization, CUDA/PyTorch versions, and offload flags.
 
+The validated cu130 sampler lane is documented in `CU130-SAMPLER.md`. Do not promote approximate attention or forecasting solely from stream-valid output; use adversarial semantic-action gates in addition to codec and audio checks.
+
 ## Updating dependencies
 
 Treat any ComfyUI, ComfyUI-GGUF, PyTorch, or model-asset change as an integration change:
@@ -130,6 +135,8 @@ Treat any ComfyUI, ComfyUI-GGUF, PyTorch, or model-asset change as an integratio
 5. Validate both audio and video streams.
 6. Record peak host/GPU memory and swap.
 7. Only then update revision pins in the repository.
+
+To roll the sampler back without changing workflows or handoffs, set `MINIMAX_H3_SAMPLER_PYTHON` to the base `MINIMAX_H3_PYTHON` path and restart the coordinator only after confirming no generation is active.
 
 ## Router coexistence
 

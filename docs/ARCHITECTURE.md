@@ -21,6 +21,8 @@ If first and/or last images are supplied, a separate VAE-only process loads the 
 
 ### 2. DiT sampler
 
+The recommended deployment launches this worker with the separately pinned cu130 interpreter. The coordinator, encoder, optional keyframe process, and decoder continue to use the base cu128 interpreter. Both environments execute the same pinned ComfyUI tree and custom nodes; only the child interpreter, CUDA library path, and compiler-cache roots differ.
+
 The sampler loads only:
 
 - INT8 ConvRot FL2VA DiT.
@@ -51,8 +53,12 @@ Every stage is a new `subprocess.Popen` call with:
 - Stage-specific workflow and loader whitelist.
 - Dedicated log file.
 - Telemetry polling.
+- A stage-selected Python interpreter.
+- Sampler-only CUDA library and compiler-cache environment variables.
 
 Cleanup sends `SIGTERM` to the process group, waits, then sends `SIGKILL` if required. Starting a stage first calls the same cleanup routine, so a stale child cannot overlap the next worker.
+
+The second venv does not weaken process isolation or add an always-running service. The cu130 sampler process exits at the same boundary as the original single-runtime sampler.
 
 ## GPU containment
 

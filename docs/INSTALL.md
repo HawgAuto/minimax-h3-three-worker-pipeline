@@ -4,11 +4,11 @@ This guide builds a clean runtime without assuming a username, hostname, port al
 
 ## Requirements
 
-- Linux with an NVIDIA driver and a CUDA-capable PyTorch build.
+- Linux with an NVIDIA R580-series or newer driver for the validated cu130 sampler backend.
 - One 24 GB-class GPU for the default INT8 FL2VA DiT configuration.
 - Python 3.12 with `venv` support.
 - Git, FFmpeg/ffprobe, curl, and `nvidia-smi`.
-- Enough storage for approximately 42 GB of active model assets, the Python runtime, handoffs, and outputs.
+- Enough storage for approximately 42 GB of active model assets, two Python venvs, handoffs, and outputs.
 - Host-memory headroom for the stage admission thresholds.
 
 Example Debian/Ubuntu packages:
@@ -58,12 +58,24 @@ set +a
 The script:
 
 1. Clones ComfyUI and checks out the pinned revision.
-2. Creates a Python virtual environment.
-3. Installs a CUDA PyTorch wheel and ComfyUI/controller dependencies.
-4. Clones ComfyUI-GGUF at its pinned revision.
-5. Links the staged custom nodes into `custom_nodes/MiniMaxH3-Staged`.
+2. Creates a base cu128 Python virtual environment for the coordinator, encoder, keyframes, and decoder.
+3. Creates a separate cu130 Python virtual environment for the DiT sampler.
+4. Installs the pinned PyTorch families, comfy-kitchen, and ComfyUI/controller dependencies.
+5. Clones ComfyUI-GGUF at its pinned revision.
+6. Links the staged custom nodes into `custom_nodes/MiniMaxH3-Staged`.
+7. Runs a fail-closed sampler-runtime verifier.
 
-`PYTORCH_INDEX_URL` defaults to the CUDA 12.8 wheel index. The bootstrap pins the validated `torch==2.11.0`, `torchvision==0.26.0`, and `torchaudio==2.11.0`; override the URL and version variables together if your driver/runtime requires another supported set.
+`PYTORCH_INDEX_URL` defaults to the CUDA 12.8 wheel index for the base environment. `SAMPLER_PYTORCH_INDEX_URL` defaults to CUDA 13.0. The bootstrap pins `torch==2.11.0`, `torchvision==0.26.0`, `torchaudio==2.11.0`, and sampler `comfy-kitchen==0.2.26`. Override each index and its corresponding version variables together if the target driver requires another supported set.
+
+The second venv is not another service or persistent GPU worker. It is selected only as `worker_command[0]` for the fresh sampler child. The bootstrap canonicalizes both venv root directories and refuses aliases to the same environment before installing packages. If the target host needs CUDA driver compatibility libraries, set `MINIMAX_H3_SAMPLER_LD_LIBRARY_PATH` to the appropriate colon-separated paths; leave it empty otherwise.
+
+Re-run the verifier at any time:
+
+```bash
+"$MINIMAX_H3_SAMPLER_PYTHON" scripts/verify-sampler-runtime.py \
+  --expected-cuda "$EXPECTED_SAMPLER_CUDA" \
+  --verify-torch-record
+```
 
 Do not update ComfyUI, ComfyUI-GGUF, or this node package independently without rerunning tests. The joint audio/video latent structure is a version-sensitive boundary.
 

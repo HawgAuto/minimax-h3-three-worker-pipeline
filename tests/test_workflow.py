@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -121,6 +122,82 @@ def test_stage_specific_comfy_commands_minimize_host_ram():
     assert "--fast-disk" in sampler
     assert "--enable-dynamic-vram" in decoder
     assert "--fast-disk" in decoder
+
+
+def test_configured_runtime_paths_preserve_venv_symlinks(tmp_path, monkeypatch):
+    base = tmp_path / "base/bin/python"
+    sampler = tmp_path / "sampler/bin/python"
+    base.parent.mkdir(parents=True)
+    sampler.parent.mkdir(parents=True)
+    base.symlink_to(sys.executable)
+    sampler.symlink_to(sys.executable)
+    monkeypatch.setenv("MINIMAX_H3_PYTHON", str(base))
+    monkeypatch.setenv("MINIMAX_H3_SAMPLER_PYTHON", str(sampler))
+
+    app = load_app_module()
+
+    assert app.PYTHON == base.absolute()
+    assert app.SAMPLER_PYTHON == sampler.absolute()
+    assert app.PYTHON != Path(sys.executable).resolve()
+    assert app.SAMPLER_PYTHON != Path(sys.executable).resolve()
+
+
+def test_sampler_command_uses_dedicated_runtime_only(monkeypatch):
+    app = load_app_module()
+    monkeypatch.setattr(app, "PYTHON", Path("/runtime/cu128/bin/python"))
+    monkeypatch.setattr(app, "SAMPLER_PYTHON", Path("/runtime/cu130/bin/python"), raising=False)
+
+    assert app._comfy_command("encoder", 9497)[0] == str(app.PYTHON)
+    assert app._comfy_command("keyframes", 9497)[0] == str(app.PYTHON)
+    assert app._comfy_command("sampler", 9497)[0] == str(app.SAMPLER_PYTHON)
+    assert app._comfy_command("decoder", 9497)[0] == str(app.PYTHON)
+
+
+def test_sampler_environment_adds_runtime_libraries_and_isolated_caches(monkeypatch):
+    app = load_app_module()
+    monkeypatch.setattr(app, "SAMPLER_LIBRARY_PATH", "/cuda-compat:/cuda/lib", raising=False)
+    monkeypatch.setattr(app, "SAMPLER_TRITON_CACHE_DIR", Path("/data/cache/triton-cu130"), raising=False)
+    monkeypatch.setattr(
+        app, "SAMPLER_TORCHINDUCTOR_CACHE_DIR", Path("/data/cache/inductor-cu130"), raising=False
+    )
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/existing/lib")
+    monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", "/unrelated/cache")
+
+    sampler = app._worker_environment("sampler")
+    decoder = app._worker_environment("decoder")
+
+    assert sampler["LD_LIBRARY_PATH"] == "/cuda-compat:/cuda/lib:/existing/lib"
+    assert sampler["TRITON_CACHE_DIR"] == str(app.SAMPLER_TRITON_CACHE_DIR)
+    assert sampler["TORCHINDUCTOR_CACHE_DIR"] == str(app.SAMPLER_TORCHINDUCTOR_CACHE_DIR)
+    assert decoder["LD_LIBRARY_PATH"] == "/existing/lib"
+    assert "TRITON_CACHE_DIR" not in decoder
+    assert "TORCHINDUCTOR_CACHE_DIR" not in decoder
+
+
+def test_base_runtime_rollback_omits_sampler_specific_environment(monkeypatch):
+    app = load_app_module()
+    base = Path("/runtime/cu128/bin/python")
+    monkeypatch.setattr(app, "PYTHON", base)
+    monkeypatch.setattr(app, "SAMPLER_PYTHON", base)
+    monkeypatch.setattr(app, "SAMPLER_LIBRARY_PATH", "/dedicated/cuda")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/base/lib")
+    monkeypatch.setenv("TRITON_CACHE_DIR", "/unrelated/triton")
+
+    sampler = app._worker_environment("sampler")
+
+    assert sampler["LD_LIBRARY_PATH"] == "/base/lib"
+    assert "TRITON_CACHE_DIR" not in sampler
+    assert "TORCHINDUCTOR_CACHE_DIR" not in sampler
+
+
+def test_sampler_environment_deduplicates_library_paths(monkeypatch):
+    app = load_app_module()
+    monkeypatch.setattr(app, "SAMPLER_LIBRARY_PATH", "/cuda-compat:/cuda/lib", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/cuda-compat:/existing/lib:/cuda/lib")
+
+    sampler = app._worker_environment("sampler")
+
+    assert sampler["LD_LIBRARY_PATH"] == "/cuda-compat:/cuda/lib:/existing/lib"
 
 
 def test_peak_summary_reports_host_gpu_and_gtt_extrema():

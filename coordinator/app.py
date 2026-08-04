@@ -34,7 +34,18 @@ DATA_ROOT = Path(
 ).expanduser().resolve()
 RUNTIME_ROOT = Path(os.getenv("MINIMAX_H3_RUNTIME_ROOT", "/opt/minimax-h3-runtime")).expanduser().resolve()
 COMFY_ROOT = Path(os.getenv("MINIMAX_H3_COMFY_ROOT", str(RUNTIME_ROOT / "ComfyUI"))).expanduser().resolve()
-PYTHON = Path(os.getenv("MINIMAX_H3_PYTHON", sys.executable)).expanduser().resolve()
+PYTHON = Path(os.getenv("MINIMAX_H3_PYTHON", sys.executable)).expanduser().absolute()
+_sampler_python = os.getenv(
+    "MINIMAX_H3_SAMPLER_PYTHON", str(RUNTIME_ROOT / ".venv-cu130/bin/python")
+).strip()
+SAMPLER_PYTHON = Path(_sampler_python or str(PYTHON)).expanduser().absolute()
+SAMPLER_LIBRARY_PATH = os.getenv("MINIMAX_H3_SAMPLER_LD_LIBRARY_PATH", "").strip()
+SAMPLER_TRITON_CACHE_DIR = Path(
+    os.getenv("MINIMAX_H3_SAMPLER_TRITON_CACHE_DIR", str(DATA_ROOT / "cache/triton-sampler"))
+).expanduser().resolve()
+SAMPLER_TORCHINDUCTOR_CACHE_DIR = Path(
+    os.getenv("MINIMAX_H3_SAMPLER_TORCHINDUCTOR_CACHE_DIR", str(DATA_ROOT / "cache/inductor-sampler"))
+).expanduser().resolve()
 ASSET_ROOT = Path(os.getenv("MINIMAX_H3_ASSET_ROOT", "/opt/minimax-h3-models")).expanduser().resolve()
 GPU_SELECTOR = os.getenv("MINIMAX_H3_CUDA_VISIBLE_DEVICES", "0").strip() or "0"
 ROOT = DATA_ROOT
@@ -288,11 +299,37 @@ def _prepare_directories_and_links() -> None:
         target.symlink_to(source)
 
 
+def _worker_python(stage: str) -> Path:
+    return SAMPLER_PYTHON if stage == "sampler" else PYTHON
+
+
+def _worker_environment(stage: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env["CUDA_VISIBLE_DEVICES"] = GPU_SELECTOR
+    env["PYTHONUNBUFFERED"] = "1"
+    env["MINIMAX_H3_HANDOFF_DIR"] = str(HANDOFF_DIR)
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    if stage == "sampler" and SAMPLER_PYTHON != PYTHON:
+        library_paths: list[str] = []
+        for value in (SAMPLER_LIBRARY_PATH, env.get("LD_LIBRARY_PATH", "")):
+            for path in value.split(":"):
+                if path and path not in library_paths:
+                    library_paths.append(path)
+        if library_paths:
+            env["LD_LIBRARY_PATH"] = ":".join(library_paths)
+        env["TRITON_CACHE_DIR"] = str(SAMPLER_TRITON_CACHE_DIR)
+        env["TORCHINDUCTOR_CACHE_DIR"] = str(SAMPLER_TORCHINDUCTOR_CACHE_DIR)
+    else:
+        env.pop("TRITON_CACHE_DIR", None)
+        env.pop("TORCHINDUCTOR_CACHE_DIR", None)
+    return env
+
+
 def _comfy_command(stage: str, port: int = COMFY_PORT) -> list[str]:
     if stage not in {"encoder", "keyframes", "sampler", "decoder"}:
         raise ValueError(f"unsupported H3 worker stage: {stage}")
     command = [
-        str(PYTHON),
+        str(_worker_python(stage)),
         str(COMFY_ROOT / "main.py"),
         "--listen",
         "127.0.0.1",
@@ -498,11 +535,13 @@ def _start_worker(stage: str, job_id: str) -> tuple[int, Path, list[str]]:
         log_path = LOG_DIR / f"{job_id}-{stage}-comfy.log"
         _worker_log_handle = log_path.open("ab", buffering=0)
         command = _comfy_command(stage, COMFY_PORT)
-        env = os.environ.copy()
-        env["CUDA_VISIBLE_DEVICES"] = GPU_SELECTOR
-        env["PYTHONUNBUFFERED"] = "1"
-        env["MINIMAX_H3_HANDOFF_DIR"] = str(HANDOFF_DIR)
-        env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        worker_python = Path(command[0])
+        if not worker_python.is_file():
+            raise RuntimeError(f"H3 {stage} worker Python is missing: {worker_python}")
+        if stage == "sampler" and SAMPLER_PYTHON != PYTHON:
+            SAMPLER_TRITON_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            SAMPLER_TORCHINDUCTOR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        env = _worker_environment(stage)
         logger.info("starting H3 %s worker: %s", stage, command)
         _worker_process = subprocess.Popen(
             command,

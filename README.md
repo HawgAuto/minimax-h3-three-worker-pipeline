@@ -22,7 +22,7 @@ client / Hermes native video_generate / Studio
       +-----------------+------------------+
       |                 |                  |
   1. encoder        2. sampler         3. decoder
-  Qwen3-VL          FL2VA DiT           video + audio VAE
+  Qwen3-VL/cu128    FL2VA DiT/cu130     video + audio VAE/cu128
       |                 |                  |
  conditioning.*      latent.*              MP4
       |                 |                  |
@@ -49,6 +49,8 @@ An optional keyframe-VAE process runs between encoder and sampler for first-fram
 - `CUDA_VISIBLE_DEVICES` is set on every child; using a GPU UUID is recommended.
 - Every stage uses `--cache-none`, `--disable-pinned-memory`, and `--disable-async-offload`.
 - Stage-specific live `MemAvailable` checks fail closed before model load.
+- The sampler uses a separately pinned cu130 Python environment; other stages retain the base cu128 environment.
+- CUDA library paths and compiler caches are scoped to the sampler child instead of leaking across stages.
 - Prompts are capped at 50,000 characters and reference images at 50 MiB by default.
 - Handoffs use safetensors plus an identity/schema manifest and SHA-256 verification.
 - Bundle IDs and output paths reject traversal.
@@ -63,6 +65,9 @@ An optional keyframe-VAE process runs between encoder and sampler for first-fram
 | ComfyUI-GGUF | `6ea2651e7df66d7585f6ffee804b20e92fb38b8a` |
 | INT8 ConvRot FL2VA assets | `8934a2f90cb410a3b430ecce81c1791cd92377ff` |
 | Q4_K_M encoder/VAEs | `d455f3ef499c708e2dc14366027a485533fe60c9` |
+| Base PyTorch family | `2.11.0+cu128` |
+| Sampler PyTorch family | `2.11.0+cu130` |
+| Sampler comfy-kitchen | `0.2.26` |
 
 The default implementation uses:
 
@@ -83,7 +88,7 @@ The Q4_K_M encoder is an INT4-class mixed GGUF. The optional ConvRot INT4 encode
    sudoedit /etc/minimax-h3-three-worker.env
    ```
 
-3. Bootstrap the pinned ComfyUI runtime:
+3. Bootstrap the pinned ComfyUI runtime and separate cu130 sampler venv:
 
    ```bash
    ./scripts/bootstrap-runtime.sh
@@ -120,6 +125,8 @@ The Q4_K_M encoder is an INT4-class mixed GGUF. The optional ConvRot INT4 encode
 
 For on-demand GPU sharing, use [the llama-swap example](examples/llama-swap.yaml). For manual use, run the Studio service. For Hermes, follow [Hermes native video generation](docs/HERMES.md).
 
+The dedicated sampler environment is still part of the same three-worker service: it is not a second server or persistent GPU process. See [Dedicated cu130 sampler runtime](docs/CU130-SAMPLER.md) for the measured 107/192-frame results, exact quality gate, configuration, runtime verification, and one-line rollback.
+
 ## API
 
 - `GET /health` — assets, selected encoder, worker state, and telemetry.
@@ -135,7 +142,7 @@ MiniMax H3 FL2VA produces native audio on every generation. The API intentionall
 
 ## Resource expectations
 
-The INT8 FL2VA DiT is intended for a 24 GB-class NVIDIA GPU. Host-memory demand varies by PyTorch, ComfyUI, driver, quantization, page cache, and offload behavior. The supplied defaults require live `MemAvailable` of 20 GiB for encoding, 24 GiB for sampling, and 12 GiB for decoding/keyframes. Tune only after measuring your own peak RSS, swap, and GPU memory.
+The INT8 FL2VA DiT is intended for a 24 GB-class NVIDIA GPU. Host-memory demand varies by PyTorch, ComfyUI, driver, quantization, page cache, and offload behavior. The supplied defaults require live `MemAvailable` of 20 GiB for encoding, 24 GiB for sampling, and 12 GiB for decoding/keyframes. The additional cu130 venv consumes disk, not persistent GPU memory; every sampler still exits before decoding. Tune only after measuring your own peak RSS, swap, and GPU memory.
 
 ## Testing
 
@@ -153,13 +160,14 @@ export PYTHONPATH=/path/to/hermes-agent
 "$MINIMAX_H3_PYTHON" -m pytest -q
 ```
 
-The full suite validates worker graph separation, memory flags, safetensors round trips, joint `NestedTensor` reconstruction, tamper rejection, path traversal rejection, telemetry reduction, MP4 workflow shape, Studio unload handling, and Hermes output URL composition.
+The full suite validates worker graph separation, stage-specific interpreter/library/cache isolation, memory flags, safetensors round trips, joint `NestedTensor` reconstruction, tamper rejection, path traversal rejection, telemetry reduction, MP4 workflow shape, Studio unload handling, and Hermes output URL composition.
 
 ## Documentation
 
 - [Installation](docs/INSTALL.md)
 - [Architecture and invariants](docs/ARCHITECTURE.md)
 - [Operations and troubleshooting](docs/OPERATIONS.md)
+- [Dedicated cu130 sampler runtime](docs/CU130-SAMPLER.md)
 - [Hermes native `video_generate` integration](docs/HERMES.md)
 - [Security policy](SECURITY.md)
 
