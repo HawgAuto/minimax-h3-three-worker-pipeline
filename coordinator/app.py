@@ -299,8 +299,36 @@ def _prepare_directories_and_links() -> None:
         target.symlink_to(source)
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _poll_interval() -> float:
+    try:
+        return max(0.05, float(os.getenv("MINIMAX_H3_POLL_INTERVAL", "0.15")))
+    except ValueError:
+        return 0.15
+
+
 def _worker_python(stage: str) -> Path:
-    return SAMPLER_PYTHON if stage == "sampler" else PYTHON
+    if stage == "sampler":
+        return SAMPLER_PYTHON
+    override = os.getenv(f"MINIMAX_H3_{stage.upper()}_PYTHON", "").strip()
+    if override:
+        return Path(override).expanduser().absolute()
+    return PYTHON
+
+
+def _uses_dedicated_sampler_runtime(stage: str) -> bool:
+    if SAMPLER_PYTHON == PYTHON:
+        return False
+    selected = _worker_python(stage)
+    return selected == SAMPLER_PYTHON or (
+        stage != "sampler" and selected != PYTHON and "cu130" in str(selected)
+    )
 
 
 def _worker_environment(stage: str) -> dict[str, str]:
@@ -309,7 +337,7 @@ def _worker_environment(stage: str) -> dict[str, str]:
     env["PYTHONUNBUFFERED"] = "1"
     env["MINIMAX_H3_HANDOFF_DIR"] = str(HANDOFF_DIR)
     env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    if stage == "sampler" and SAMPLER_PYTHON != PYTHON:
+    if _uses_dedicated_sampler_runtime(stage):
         library_paths: list[str] = []
         for value in (SAMPLER_LIBRARY_PATH, env.get("LD_LIBRARY_PATH", "")):
             for path in value.split(":"):
@@ -362,6 +390,11 @@ def _comfy_command(stage: str, port: int = COMFY_PORT) -> list[str]:
                 os.getenv(f"MINIMAX_H3_{stage.upper()}_RESERVE_VRAM", "2.0" if stage == "sampler" else "1.0"),
             ]
         )
+    fast_flags = [tok for tok in os.getenv("MINIMAX_H3_FAST_FLAGS", "").split() if tok]
+    if fast_flags:
+        command.extend(["--fast", *fast_flags])
+    if stage == "sampler" and _env_flag("MINIMAX_H3_USE_FLASH_ATTENTION", False):
+        command.append("--use-flash-attention")
     command.extend(
         [
             "--base-directory",
@@ -422,10 +455,57 @@ def _gtt_used_gib() -> float:
     return used / 2**30
 
 
+_NVML_READY: bool | None = None
+_NVML_LOCK = threading.Lock()
+
+
+def _nvidia_memory_nvml(selector: str) -> list[dict[str, Any]] | None:
+    global _NVML_READY
+    if _NVML_READY is False:
+        return None
+    try:
+        import pynvml  # type: ignore[import-not-found]
+
+        with _NVML_LOCK:
+            if _NVML_READY is None:
+                pynvml.nvmlInit()
+                _NVML_READY = True
+            if selector.isdigit():
+                handle = pynvml.nvmlDeviceGetHandleByIndex(int(selector))
+            else:
+                handle = pynvml.nvmlDeviceGetHandleByUUID(selector)
+            name = pynvml.nvmlDeviceGetName(handle)
+            if isinstance(name, bytes):
+                name = name.decode("utf-8", errors="replace")
+            gpu_uuid = pynvml.nvmlDeviceGetUUID(handle)
+            if isinstance(gpu_uuid, bytes):
+                gpu_uuid = gpu_uuid.decode("utf-8", errors="replace")
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+            return [
+                {
+                    "selector": selector,
+                    "name": name,
+                    "uuid": gpu_uuid,
+                    "memory_total_mib": int(mem.total // (1024 * 1024)),
+                    "memory_used_mib": int(mem.used // (1024 * 1024)),
+                    "memory_free_mib": int(mem.free // (1024 * 1024)),
+                    "utilization_percent": int(util.gpu),
+                }
+            ]
+    except Exception:
+        with _NVML_LOCK:
+            _NVML_READY = False
+        return None
+
+
 def _nvidia_memory() -> list[dict[str, Any]]:
     # Query the same physical GPU selected for the child process. A UUID is safer
     # than an index on hosts whose PCI enumeration can change across reboots.
-    selector = GPU_SELECTOR.split(",", 1)[0]
+    selector = GPU_SELECTOR.split(",", 1)[0].strip()
+    nvml_rows = _nvidia_memory_nvml(selector)
+    if nvml_rows is not None:
+        return nvml_rows
     result = subprocess.run(
         [
             "nvidia-smi",
@@ -538,7 +618,7 @@ def _start_worker(stage: str, job_id: str) -> tuple[int, Path, list[str]]:
         worker_python = Path(command[0])
         if not worker_python.is_file():
             raise RuntimeError(f"H3 {stage} worker Python is missing: {worker_python}")
-        if stage == "sampler" and SAMPLER_PYTHON != PYTHON:
+        if _uses_dedicated_sampler_runtime(stage):
             SAMPLER_TRITON_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             SAMPLER_TORCHINDUCTOR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         env = _worker_environment(stage)
@@ -561,7 +641,7 @@ def _start_worker(stage: str, job_id: str) -> tuple[int, Path, list[str]]:
                 )
             if _comfy_is_ready(COMFY_PORT):
                 return _worker_process.pid, log_path, command
-            time.sleep(1.0)
+            time.sleep(_poll_interval())
         raise RuntimeError(f"timed out waiting for H3 {stage} worker; see {log_path}")
 
 
@@ -616,7 +696,7 @@ def _submit_and_wait(workflow: dict[str, Any], job_id: str, stage: str) -> dict[
                     raise RuntimeError(f"H3 {stage} workflow failed: {str(status)[:6000]}")
                 if status.get("completed") or entry.get("outputs"):
                     return entry
-        time.sleep(1.0)
+        time.sleep(_poll_interval())
     raise TimeoutError(f"H3 {stage} workflow exceeded {GENERATION_TIMEOUT:.0f} seconds")
 
 
@@ -925,6 +1005,14 @@ def _build_sampler_workflow(
             },
         },
     }
+    if _env_flag("MINIMAX_H3_TORCH_COMPILE", False):
+        backend = os.getenv("MINIMAX_H3_TORCH_COMPILE_BACKEND", "inductor").strip() or "inductor"
+        workflow["2c"] = {
+            "class_type": "TorchCompileModel",
+            "inputs": {"model": ["2", 0], "backend": backend},
+        }
+        workflow["5"]["inputs"]["model"] = ["2c", 0]
+        workflow["7"]["inputs"]["model"] = ["2c", 0]
     return workflow, {"seed": seed, "width": width, "height": height, "frames": frames}
 
 

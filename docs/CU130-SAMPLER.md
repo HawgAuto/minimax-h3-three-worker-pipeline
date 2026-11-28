@@ -116,3 +116,14 @@ MINIMAX_H3_SAMPLER_PYTHON=/opt/minimax-h3-runtime/.venv/bin/python
 ```
 
 The coordinator will then use the original environment for all stages and omit the dedicated sampler library/cache overrides. The bootstrap intentionally rejects identical base and sampler venv paths so it cannot overwrite the base package family; rollback does not require rerunning bootstrap. Keep both venvs until the replacement has passed a real routed generation, full FFmpeg decode, worker-exit checks, and restoration of the previous shared-GPU occupant.
+
+## Optional lossless tuning knobs
+
+The coordinator supports several opt-in throughput controls that preserve exactness and process isolation:
+
+- **Reuse the cu130 venv on encoder, keyframe, and decoder stages:** Set `MINIMAX_H3_ENCODER_PYTHON`, `MINIMAX_H3_KEYFRAMES_PYTHON`, and/or `MINIMAX_H3_DECODER_PYTHON` to `MINIMAX_H3_SAMPLER_PYTHON`. Any stage pointed at the dedicated cu130 runtime automatically receives `MINIMAX_H3_SAMPLER_LD_LIBRARY_PATH` and the isolated Triton/Inductor cache paths so `comfy-kitchen` CUDA kernels are active instead of disabled on cu128. If you enable `cu130` for the encoder, re-benchmark `INT4 ConvRot` vs `Q4_K_M` on that runtime (the earlier cu128 comparison ran `convrot` with the CUDA backend disabled).
+- **Tighter sampler VRAM reserve on dedicated 24 GB GPUs:** The pruned INT8 ConvRot DiT stages ~20.0 GB. On a dedicated 24 GB card (especially behind a PCIe Gen3 x4 / Thunderbolt eGPU link), lowering `MINIMAX_H3_SAMPLER_RESERVE_VRAM` from `2.0` to `1.0` keeps more DiT blocks resident and reduces synchronous DynamicVRAM paging.
+- **Faster worker polling and in-process NVML telemetry:** `MINIMAX_H3_POLL_INTERVAL` defaults to `0.15` seconds (previously `1.0` s) across worker startup and workflow history polling, trimming ~3–6 s of idle sleep per video. When `nvidia-ml-py` (`pynvml`) is installed, GPU telemetry queries NVML in-process instead of forking `nvidia-smi` every 0.75 s (falling back to `nvidia-smi` automatically if NVML is unavailable).
+- **cuDNN autotuning (`MINIMAX_H3_FAST_FLAGS=autotune`):** Passes `--fast autotune` to ComfyUI workers (`torch.backends.cudnn.benchmark = True`), helping the video/audio VAE convolutions.
+- **Exact FlashAttention-2 (`MINIMAX_H3_USE_FLASH_ATTENTION=1`):** Passes `--use-flash-attention` to the sampler worker once a matching `flash-attn` build is installed in the sampler venv. Unlike approximate INT8 attention, FlashAttention-2 is exact BF16/FP16.
+- **Experimental `torch.compile` (`MINIMAX_H3_TORCH_COMPILE=1`):** Inserts ComfyUI's `TorchCompileModel` node (`MINIMAX_H3_TORCH_COMPILE_BACKEND=inductor`) backed by the persistent `MINIMAX_H3_SAMPLER_TORCHINDUCTOR_CACHE_DIR`. Note that ComfyUI's `TorchCompileModel` calls `model.clone(disable_dynamic=True)`, so test VRAM fit at your target frame count before enabling in production.

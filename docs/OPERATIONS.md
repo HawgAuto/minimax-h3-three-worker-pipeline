@@ -145,3 +145,7 @@ When using llama-swap, put all large occupants of the same physical GPU in one s
 ## Logs and data retention
 
 Runtime state can contain prompts, uploaded keyframes, generated media, paths, and telemetry. Set retention appropriate to your environment. The repository ignores `input/`, `outputs/`, `handoffs/`, `logs/`, `temp/`, and `state.json`; never commit them.
+
+### Host GPU persistence mode
+
+Because each request spawns 3–4 short-lived ComfyUI worker processes, keeping NVIDIA persistence mode enabled on the host (`sudo nvidia-smi -pm 1` or removing `--no-persistence-mode` from `nvidia-persistenced.service`) avoids repeated driver state teardown and re-initialization between stages.
